@@ -56,6 +56,24 @@ def find_wave0(plan):  # O(n)
     return None  # O(1)
 
 
+HEADER_OFF = re.compile(r"^\*\*Wave 0:\*\*\s*(?:none|skip|off)\b", re.I)  # O(1)
+NO_CODE = re.compile(r"\bno (?:application )?code\b", re.I)  # O(1)
+
+
+def skip_reason(plan_path: str):  # O(L)
+    """Why this plan needs no Wave 0 skeleton, else None.
+
+    Infra, config and docs plans have no language, stubs or test runner, so a skeleton task only invents files.
+    Off when the header says `**Wave 0:** none`, or the stack says there is no application code and the plan has
+    no skeleton task of its own."""
+    plan = pt.Plan.load(plan_path)  # O(L)
+    if any(HEADER_OFF.match(ln.strip()) for ln in plan.lines):  # O(L)
+        return "the plan header says `Wave 0: none`"  # O(1)
+    if find_wave0(plan) is None and NO_CODE.search(" ".join(constraint_lines(plan))):  # O(L)
+        return "the plan's stack says there is no application code"  # O(1)
+    return None  # O(1)
+
+
 def constraint_lines(plan) -> list[str]:  # O(L)
     """Global constraints, Tech stack and Architecture lines as the plan states them, plus a `## Global constraints` section."""
     out, in_sec = [], False  # O(1)
@@ -216,6 +234,10 @@ def main(argv=None):  # O(L + q*s)
     if blocked:  # O(1)
         return blocked  # O(1)
     try:  # O(1)
+        why = skip_reason(a.plan)  # O(L)
+        if why:  # O(1)
+            print(f"wave0: skipped ({why})")  # O(1)
+            return 0  # O(1)
         line, tid, task, out = write_brief(a.plan, a.out)  # O(L + q*s)
     except (pt.PlanError, OSError) as e:  # O(1)
         print(f"error: {e}", file=sys.stderr)  # O(1)

@@ -157,3 +157,29 @@ def test_lint_prints_log_line_and_unblocked_line_counts_as_dispatched(tmp_path):
     (tmp_path / ".superlite" / "progress.md").write_text("- unblocked: dispatched T0 T1 at 10:00:00; waiting on fixes: none\n", encoding="utf-8")
     again = run(SCRIPTS / "plan_tools.py", "lint", "--stable", "--plan", p, cwd=tmp_path).out
     assert again.rstrip().splitlines()[-1] == "DISPATCH NOW: T2"
+
+
+def test_wave0_header_none_skips_the_brief(tmp_path):
+    p = plan(tmp_path, "**Tech stack:** Python\n**Wave 0:** none", "x", PY)
+    cp = run(WAVE0, "--plan", p, cwd=tmp_path)
+    assert cp.returncode == 0 and "wave0: skipped" in cp.out
+    assert not (tmp_path / ".superlite" / "briefs" / "wave0.md").exists()
+    assert "T0" not in run(DISPATCH, "--plan", p, "--pool", tmp_path / "pool.json", "--ledger", tmp_path / "l.md", cwd=tmp_path).out
+
+
+def test_lint_skips_wave0_for_a_plan_with_no_application_code(tmp_path):
+    p = plan(tmp_path, "**Tech stack:** Kubernetes YAML, bash. No application code.", "x", PY)
+    out = run(SCRIPTS / "plan_tools.py", "lint", "--stable", "--plan", p, cwd=tmp_path).out
+    assert "START FIRST" not in out
+    assert "wave0: skipped" in out
+    log = [ln for ln in out.splitlines() if ln.startswith("THEN LOG")]
+    assert log and "dispatched T1 T2 at" in log[0] and "T0" not in log[0]
+    assert not (tmp_path / ".superlite" / "briefs" / "wave0.md").exists()
+
+
+def test_plan_with_its_own_wave0_task_is_not_skipped_by_the_phrase(tmp_path):
+    tasks = [{"tid": "T1", "title": "skeleton", "owns": "package.json", "produces": "pkg.init() -> None", "extra": "**Kind:** mechanical\n"}] + PY[1:]
+    p = plan(tmp_path, "**Tech stack:** Node. No application code beyond the skeleton.", "x", tasks)
+    cp = run(WAVE0, "--plan", p, cwd=tmp_path)
+    assert "skipped" not in cp.out
+    assert (tmp_path / ".superlite" / "briefs" / "wave0.md").exists()
