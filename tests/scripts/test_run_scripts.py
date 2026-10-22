@@ -250,6 +250,45 @@ def test_commit_blocks_out_of_scope(tmp_path):
     assert all(e["kind"] == "exception" and e["agent"] == "commit_task" for e in log)
 
 
+def test_out_of_scope_failure_explains_how_to_fix_it(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, "src/a.py", "X = 1\n")
+    write(repo, "stray.txt", "oops\n")
+    r = commit(repo)
+    assert r.returncode == 1
+    assert "out-of-scope stray.txt" in r.stdout          # stdout format is unchanged
+    for word in ("Owns", "--skip", "commit-skip"):       # the way forward is on stderr
+        assert word in r.stderr, r.stderr
+
+
+def test_skip_option_leaves_a_stray_file_alone(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, "src/a.py", "X = 1\n")
+    write(repo, "stray.txt", "oops\n")
+    write(repo, "notes/extra.md", "x\n")
+    r = commit(repo, "T1", "--skip", "stray.txt", "--skip", "notes/*")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert git(repo, "show", "--name-only", "--format=", "HEAD") == "src/a.py"
+    status = git(repo, "status", "--porcelain", "--untracked-files=all")
+    assert "stray.txt" in status and "notes/extra.md" in status   # left untracked, not committed
+    assert not (repo / ".superlite" / "incidents.jsonl").exists()
+
+
+def test_commit_skip_file_leaves_listed_files_alone(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, "src/a.py", "X = 1\n")
+    write(repo, "stray.txt", "oops\n")
+    write(repo, "other.txt", "still out of scope\n")
+    write(repo, ".superlite/commit-skip", "# files that belong to nobody\nstray.txt\n")
+    r = commit(repo)
+    assert r.returncode == 1                              # other.txt is not skipped
+    assert "out-of-scope other.txt" in r.stdout and "stray.txt" not in r.stdout
+    (repo / "other.txt").unlink()
+    r = commit(repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert git(repo, "show", "--name-only", "--format=", "HEAD") == "src/a.py"
+
+
 def test_commit_two_tasks_mid_build_leaves_other_tasks_files(tmp_path):
     repo = make_repo(tmp_path)
     write(repo, "src/a.py", "X = 1\n")                    # T1, finished

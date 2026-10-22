@@ -304,6 +304,7 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
              if o not in SHARED_OWNS]
 
     mine, out_of_scope = [], []  # O(1)
+    skip = getattr(a, "skip_all", [])  # O(1)
     for f in changed_files():  # O(m) iterations; changed_files is O(m log m) + git spawn
         if f in own_files and not nt.owns_match(f, owns):  # O(f)
             continue  # O(1)
@@ -313,12 +314,17 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
             mine.append(f)  # O(1)
         elif nt.owns_match(f, other):  # O(o)
             continue  # another task's file, built in parallel in this tree: leave it alone | O(1)
+        elif skip and nt.owns_match(f, skip):  # told to leave alone (--skip or .superlite/commit-skip) | O(s)
+            continue  # O(1)
         else:  # O(1)
             out_of_scope.append(f)  # O(1)
 
     if out_of_scope:  # O(1)
         for f in out_of_scope:  # O(m) iterations
             print(f"out-of-scope {f}")  # O(1)
+        print("hint: these files changed but no task owns them. Commit them yourself, add them to a task's Owns line, "
+              "leave them alone with `--skip PATH` (repeatable, globs ok) or one path per line in .superlite/commit-skip, "
+              "or git-ignore or delete them.", file=sys.stderr)  # O(1)
         log_incidents(a.log, tid, [(f, 0, "change outside Owns blocked by commit_task; "  # O(m) one append
                                     "nothing committed") for f in out_of_scope])
         return 1, None  # O(1)
@@ -360,6 +366,8 @@ def main(argv=None):  # O(L + t*(m*o)) + git spawns per task; one process for al
     ap.add_argument("--log", default=DEFAULT_LOG)  # O(1)
     ap.add_argument("--allow-other-tasks", action="store_true",  # O(1)
                     help="no-op alias (kept for compatibility): other tasks' files are always left alone")  # O(1)
+    ap.add_argument("--skip", action="append", default=[], metavar="PATH",  # O(1)
+                    help="leave this changed file (or glob) alone instead of failing as out-of-scope; repeatable")  # O(1)
     ap.add_argument("--dispatch", action="store_true",  # O(1)
                     help="after committing, print `dispatch` output (next tasks and agents)")  # O(1)
     ap.add_argument("--pool", default=".superlite/pool.json", help="pool for --dispatch")  # O(1)
@@ -379,6 +387,14 @@ def main(argv=None):  # O(L + t*(m*o)) + git spawns per task; one process for al
     if len(a.task) == 1 and not info[a.task[0]]["owns"]:  # O(1)
         nt.die(f"{a.task[0]} has no Owns line")  # O(1)
     setup_exclude()  # O(x) + process spawn, once
+
+    a.skip_all = list(a.skip)  # --skip plus .superlite/commit-skip (one path or glob per line, # comments) | O(s)
+    try:  # O(1)
+        for ln in Path(".superlite/commit-skip").read_text(encoding="utf-8").splitlines():  # O(s)
+            if ln.strip() and not ln.lstrip().startswith("#"):  # O(1)
+                a.skip_all.append(ln.strip().replace("\\", "/"))  # O(1)
+    except OSError:  # no file is the normal case | O(1)
+        pass  # O(1)
 
     own_files = set()  # bookkeeping files of the run itself, never in scope | O(1)
     for p in (a.plan, a.ledger, a.log):  # O(1) iterations (3 paths)
