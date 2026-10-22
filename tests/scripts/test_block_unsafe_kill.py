@@ -101,3 +101,30 @@ def test_allows_pid_forms_of_new_rules():
         ("echo x\nkill 1234", "Bash"),
     ):
         assert run(cmd, tool).returncode == 0, cmd
+
+
+def test_allows_file_names_that_contain_kill_words():
+    # A script or file whose NAME contains killall/pkill is not a process kill.
+    for cmd in (
+        "ls /usr/local/bin/k3s-killall.sh",
+        "cat k3s-killall.sh",
+        "bash ./killall.sh",
+        "grep -n x pkill.txt",
+        "echo my-pkill-notes",
+    ):
+        r = run(cmd)
+        assert r.returncode == 0, cmd
+        assert r.stdout == "" and r.stderr == ""
+
+
+def test_still_blocks_real_kills_in_realistic_forms():
+    for cmd in (
+        "sudo pkill -f server",
+        "/usr/bin/pkill node",
+        "cd /tmp && killall node",
+        "echo hi; pkill python",
+        "(killall node)",
+        "ps aux | grep x | xargs pkill",
+        "pkill",
+    ):
+        assert run(cmd).returncode == 2, cmd

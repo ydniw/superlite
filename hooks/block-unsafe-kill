@@ -22,6 +22,8 @@ cmd="${cmd//\\[nrt]/ }"
 
 shopt -s nocasematch
 w='[^[:alnum:]_]'
+# pkill/killall use a stricter boundary than $w: a '-' before or a '.' or '-' after means a file or
+# script name (k3s-killall.sh, pkill.txt), not the command.
 # Get-Process ... | Stop-Process (no -Id after Stop-Process) kills by name.
 gp_pipe=0
 re_gp="(^|$w)get-process($w.*)?\|[[:space:]]*stop-process"
@@ -29,7 +31,7 @@ re_gp_id="stop-process[^|;]*[[:space:]]-id($w|\$)"
 if [[ $cmd =~ $re_gp ]] && ! [[ $cmd =~ $re_gp_id ]]; then
   gp_pipe=1
 fi
-re_kill="(^|$w)taskkill($w.*)?[[:space:]]//?fi($w|\$)|(^|$w)kill[[:space:]]+(-s[[:space:]]+(kill|9)|-(kill|sigkill|9))[[:space:]]+-1([^0-9]|\$)|(^|$w)taskkill($w.*)?[[:space:]]//?im($w|\$)|(^|$w)(pkill|killall)($w|\$)|(^|$w)stop-process($w.*)?[[:space:]]-name($w|\$)|(^|$w)kill[[:space:]]+-9[[:space:]]+-1([^0-9]|\$)"
+re_kill="(^|$w)taskkill($w.*)?[[:space:]]//?fi($w|\$)|(^|$w)kill[[:space:]]+(-s[[:space:]]+(kill|9)|-(kill|sigkill|9))[[:space:]]+-1([^0-9]|\$)|(^|$w)taskkill($w.*)?[[:space:]]//?im($w|\$)|(^|[^[:alnum:]_-])(pkill|killall)([^[:alnum:]_.-]|\$)|(^|$w)stop-process($w.*)?[[:space:]]-name($w|\$)|(^|$w)kill[[:space:]]+-9[[:space:]]+-1([^0-9]|\$)"
 if [ "$gp_pipe" = 1 ] || [[ $cmd =~ $re_kill ]]; then
   echo "Blocked: this command kills processes by name or pattern, which can stop other sessions' processes. Kill only the PIDs you started (kill <PID>, taskkill /PID <PID>, Stop-Process -Id <PID>)." >&2
   exit 2
