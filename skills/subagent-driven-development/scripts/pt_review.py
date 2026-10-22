@@ -1411,6 +1411,27 @@ EXCERPT_FILE_LINES = 120  # O(1) cap on diff lines per hot-spot file
 EXCERPT_TOTAL_LINES = 600  # O(1) cap on diff lines over the whole section
 
 
+def changed_names(root: Path, base: str | None) -> list[str]:  # O(X) + up to 2 git spawns
+    """Paths that differ from `base` (committed or in the working tree); [] outside a git repo."""
+    if not (root / ".git").exists():  # O(1)
+        return []  # O(1)
+
+    def git(*args: str):  # O(X) + git spawn
+        try:  # O(1)
+            return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,  # O(X)
+                                  encoding="utf-8", errors="replace", timeout=30)  # O(1)
+        except (OSError, subprocess.TimeoutExpired):  # O(1)
+            return None  # O(1)
+
+    if base is None:  # O(1)
+        first = git("rev-list", "--max-parents=0", "HEAD")  # O(1)
+        roots = first.stdout.split() if first and first.returncode == 0 else []  # O(1)
+        base = roots[0] if roots else "HEAD"  # O(1)
+    r = git("diff", "--name-only", base)  # O(1)
+    names = r.stdout.splitlines() if r and r.returncode == 0 else []  # O(X)
+    return [n.strip().replace("\\", "/") for n in names if n.strip()]  # O(X)
+
+
 def source_excerpts(root: Path, base: str | None, files: list[str],  # O(X) + one git spawn per file shown
                     per_file: int = EXCERPT_FILE_LINES, total: int = EXCERPT_TOTAL_LINES) -> str:
     """Changed hunks (`git diff <base> -- file`) of the hot-spot files, bounded per file and in total."""
@@ -1512,6 +1533,10 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
         rel = rel_to(root, root / it.file) if it.file else None  # O(d)
         if rel and rel not in hot:  # O(H)
             hot.append(rel)  # O(1)
+    no_tests = not tests.is_file()  # nothing ran to vouch for the code (infra, config and docs builds) | O(1)
+    if no_tests:  # O(1)
+        extra = [f for f in changed_names(root, a.base) if f not in hot and not f.startswith(".superlite/")]  # O(X)
+        hot = hot + extra  # the reviewer sees every changed file's hunks, hot-spot files first | O(X)
     excerpts = cap_text(source_excerpts(root, a.base, hot), max(2000, cap // 3))  # O(X) + git spawns
 
     head = [  # O(1)
@@ -1530,7 +1555,8 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
             "## 5. Cross-package seams (calls from one package into another)", seam_text, "",  # O(1)
             "## 6. Diff stat", "```\n" + diff + "\n```", "",  # O(1)
             "## 7. Review Focus", focus, "",  # O(1)
-            "## 8. Source excerpts (changed hunks of the hot-spot files)", excerpts, ""]  # O(1)
+            "## 8. Source excerpts (changed hunks of the hot-spot files" + (", then every other changed file: no tests ran)" if no_tests else ")"),
+            excerpts, ""]  # O(1)
     sec_titles = {  # O(1)
         "incidents": "## 1. Open incidents (repeated file:line first, then unresolved, then low confidence)",  # O(1)
         "probes": "## 2. Probe results: failures still open and unverified categories",  # O(1)

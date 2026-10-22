@@ -297,6 +297,32 @@ def test_source_excerpts_unit_caps(tmp_path):
     assert "per-file cap" in out and "total cap" in out
 
 
+def add_unreported_file(proj):
+    """A committed change no incident, probe or contract item points at (config/infra files look like this)."""
+    (proj / "manifests").mkdir()
+    (proj / "manifests" / "app.yaml").write_text("kind: Job\nspec:\n  backoffLimit: 20\n", encoding="utf-8")
+    git(proj, "add", "manifests/app.yaml")
+    git(proj, "commit", "-q", "-m", "add manifest")
+
+
+def test_packet_shows_unreported_changed_files_when_no_tests_ran(tmp_path):
+    proj, base = excerpt_project(tmp_path, 1, 2)
+    add_unreported_file(proj)
+    sec = section(make_packet(proj, base))
+    assert "### manifests/app.yaml" in sec and "+  backoffLimit: 20" in sec     # no tests recorded: show it
+    assert "### src/minisheet/m0.py" in sec                                    # hot-spot files still shown
+
+
+def test_packet_stays_lean_when_tests_were_recorded(tmp_path):
+    proj, base = excerpt_project(tmp_path, 1, 2)
+    add_unreported_file(proj)
+    (proj / ".superlite").mkdir(exist_ok=True)
+    (proj / ".superlite" / "test-summary.json").write_text('{"passed": 3, "failed": 0}', encoding="utf-8")
+    sec = section(make_packet(proj, base))
+    assert "manifests/app.yaml" not in sec                                     # tests vouch for the rest
+    assert "### src/minisheet/m0.py" in sec
+
+
 # ------------------------------------------------------------------ lint: CHAIN and OPUS-TASK
 
 def _chain_plan(tmp_path):
